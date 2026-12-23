@@ -9,7 +9,10 @@ import Foundation
 // file it brings; the app answers in the same folder (see EditorAutomation). There's no port, and nothing runs in the
 // app between requests.
 //
-//     compositor-mcp [--app /path/to/Compositor.app] [--timeout seconds]
+//     compositor-mcp [--app /path/to/Compositor.app] [--timeout seconds] [--all-tools]
+//
+// By default, tools/list exposes three lightweight meta-tools (search_compositor_tools, get_tool_schema,
+// invoke_compositor_tool) to keep client token usage low. Pass --all-tools to expose every underlying tool directly.
 
 let bundleID = "com.wonderassembly.compositor"
 let protocols = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
@@ -44,73 +47,129 @@ let transform: Schema = [
     "additionalProperties": false,
 ]
 
-var tools: [String: JSON] = [:]
+let toolCategories = ["project", "layer", "content", "adjustment", "selection", "paint", "gif", "command", "history"]
+
+struct ToolEntry {
+    let name: String
+    let category: String
+    let description: String
+    let keywords: [String]
+    let active: Bool
+    let readOnly: Bool
+    let inputSchema: JSON
+
+    var definition: JSON {
+        [
+            "name": name,
+            "description": description,
+            "inputSchema": inputSchema,
+            "annotations": ["readOnlyHint": readOnly, "openWorldHint": false],
+        ]
+    }
+
+    var summary: JSON {
+        [
+            "name": name,
+            "category": category,
+            "description": description,
+            "requires_project_id": active,
+            "read_only": readOnly,
+        ]
+    }
+}
+
+var tools: [String: ToolEntry] = [:]
 var toolOrder: [String] = []
 
 /// A tool: `required` and `optional` arguments in order; the editing ones take the active project's ID first.
-func tool(_ name: String, _ description: String, _ required: KeyValuePairs<String, Schema> = [:],
-          _ optional: KeyValuePairs<String, Schema> = [:], active: Bool = true, readOnly: Bool = false) {
+func tool(_ name: String, category: String, keywords: [String], _ description: String,
+          _ required: KeyValuePairs<String, Schema> = [:], _ optional: KeyValuePairs<String, Schema> = [:],
+          active: Bool = true, readOnly: Bool = false) {
     var names: [String] = active ? ["project_id"] : []
     var properties: Schema = active ? ["project_id": uuid] : [:]
     for (key, schema) in required { names.append(key); properties[key] = schema }
     for (key, schema) in optional { properties[key] = schema }
-    tools[name] = [
-        "name": name, "description": description,
-        "inputSchema": ["type": "object", "properties": properties, "required": names, "additionalProperties": false] as JSON,
-        "annotations": ["readOnlyHint": readOnly, "openWorldHint": false],
-    ]
+    let schema: JSON = ["type": "object", "properties": properties, "required": names, "additionalProperties": false]
+    tools[name] = ToolEntry(name: name, category: category, description: description, keywords: keywords,
+                            active: active, readOnly: readOnly, inputSchema: schema)
     toolOrder.append(name)
 }
 
-tool("list_projects", "List live Compositor tabs and identify the active one.", active: false, readOnly: true)
-tool("new_project", "Create a blank canvas in a new tab. Returns its project ID and layer IDs.",
+tool("list_projects", category: "project", keywords: ["tabs", "open", "active", "documents", "workspace"],
+     "List live Compositor tabs and identify the active one.", active: false, readOnly: true)
+tool("new_project", category: "project", keywords: ["create", "canvas", "blank", "document", "tab"],
+     "Create a blank canvas in a new tab. Returns its project ID and layer IDs.",
      ["width": dimension, "height": dimension], active: false)
-tool("open_project", "Open a local .comp project in its own tab.", ["path": string], active: false)
-tool("select_project", "Switch to an existing tab from list_projects.", ["project_id": uuid], active: false)
-tool("get_project", "Inspect the active project. Layer order is bottom to top. Returns IDs, layer metadata, "
+tool("open_project", category: "project", keywords: ["load", "comp", "file", "document", "tab"],
+     "Open a local .comp project in its own tab.", ["path": string], active: false)
+tool("select_project", category: "project", keywords: ["switch", "tab", "activate", "focus"],
+     "Switch to an existing tab from list_projects.", ["project_id": uuid], active: false)
+tool("get_project", category: "project", keywords: ["inspect", "state", "layers", "metadata", "blend", "adjustments", "canvas"],
+     "Inspect the active project. Layer order is bottom to top. Returns IDs, layer metadata, "
      + "current adjustment settings and the supported blend and adjustment names.", readOnly: true)
-tool("list_commands", "Discover the editor’s available menus and tool commands with their current enabled state.",
+tool("list_commands", category: "command", keywords: ["menu", "actions", "tools", "filters", "palette", "discover"],
+     "Discover the editor’s available menus and tool commands with their current enabled state.",
      readOnly: true)
-tool("run_command", "Invoke a native editor command by its ID from list_commands. A command that opens a panel or "
+tool("run_command", category: "command", keywords: ["menu", "action", "tool", "filter", "crop", "resize", "align", "flip", "background"],
+     "Invoke a native editor command by its ID from list_commands. A command that opens a panel or "
      + "dialog brings Compositor forward for the person to finish it.", ["command_id": string])
-tool("preview", "Render a flattened PNG preview of the active project, up to 960 pixels on its longer side.",
+tool("preview", category: "project", keywords: ["render", "image", "png", "screenshot", "inspect", "view", "canvas"],
+     "Render a flattened PNG preview of the active project, up to 960 pixels on its longer side.",
      readOnly: true)
-tool("import_media", "Import a local image, GIF, or movie into the active project as a layer. Movie layers link to "
+tool("import_media", category: "content", keywords: ["image", "photo", "png", "jpeg", "jpg", "webp", "heic", "pdf", "psd", "svg", "gif", "movie", "video", "raw", "dng", "nef", "cr3", "arw", "develop"],
+     "Import a local image, GIF, or movie into the active project as a layer. Movie layers link to "
      + "the original file. For RAW files, pass raw to develop without a dialog using as-shot settings plus any overrides "
      + "(exposure in EV, temperature in Kelvin). Use {} for as-shot. Otherwise RAW and Photoshop imports may need "
      + "interaction in the app.", ["path": string], ["raw": raw])
-tool("save_project", "Save an already named project to its current .comp file.")
-tool("save_project_copy", "Write a .comp copy to a new local path, leaving the open tab attached to its current file.",
+tool("save_project", category: "project", keywords: ["write", "comp", "persist", "disk"],
+     "Save an already named project to its current .comp file.")
+tool("save_project_copy", category: "project", keywords: ["save_as", "duplicate", "comp", "copy", "write"],
+     "Write a .comp copy to a new local path, leaving the open tab attached to its current file.",
      ["path": string])
-tool("export_png", "Export the full canvas as a flattened PNG to a new local path.", ["path": string])
-tool("add_layer", "Add a blank pixel layer or group above the selection.", [:],
+tool("export_png", category: "project", keywords: ["render", "flatten", "output", "image", "save", "png"],
+     "Export the full canvas as a flattened PNG to a new local path.", ["path": string])
+tool("add_layer", category: "layer", keywords: ["blank", "pixel", "group", "folder", "new", "create"],
+     "Add a blank pixel layer or group above the selection.", [:],
      ["kind": ["enum": ["pixel", "group"]], "name": string])
-tool("add_text", "Create an editable text layer. Position is the layer’s top-left corner in canvas pixels.",
+tool("add_text", category: "content", keywords: ["type", "typography", "label", "heading", "font", "string", "title"],
+     "Create an editable text layer. Position is the layer’s top-left corner in canvas pixels.",
      ["text": string, "x": number, "y": number, "font_size": ["type": "number", "minimum": 1, "maximum": 2000],
       "color": string], ["font": string])
-tool("add_shape", "Create an editable rectangle or ellipse in canvas pixels.",
+tool("add_shape", category: "content", keywords: ["rectangle", "ellipse", "circle", "box", "vector", "fill", "geometry"],
+     "Create an editable rectangle or ellipse in canvas pixels.",
      ["kind": ["enum": ["rectangle", "ellipse"]], "x": number, "y": number, "width": dimension, "height": dimension,
       "color": string])
-tool("select_layer", "Select a layer by its ID.", ["layer_id": uuid])
-tool("edit_layer", "Edit layer appearance and placement in one undo step. Transform coordinates and unrotated "
+tool("select_layer", category: "layer", keywords: ["activate", "focus", "active", "target"],
+     "Select a layer by its ID.", ["layer_id": uuid])
+tool("edit_layer", category: "layer", keywords: ["rename", "visibility", "hide", "show", "opacity", "blend", "transform", "move", "scale", "resize", "rotate", "flip", "position"],
+     "Edit layer appearance and placement in one undo step. Transform coordinates and unrotated "
      + "dimensions use canvas pixels, with a top-left origin. Rotation is clockwise in degrees.", ["layer_id": uuid],
      ["name": string, "visible": boolean, "opacity": ["type": "number", "minimum": 0, "maximum": 1],
       "blend_mode": string, "transform": transform])
-tool("duplicate_layer", "Duplicate a layer using the editor's native duplication rules.", ["layer_id": uuid])
-tool("move_layer", "Move a layer one position up or down among its siblings.",
+tool("duplicate_layer", category: "layer", keywords: ["copy", "clone"],
+     "Duplicate a layer using the editor's native duplication rules.", ["layer_id": uuid])
+tool("move_layer", category: "layer", keywords: ["reorder", "order", "stack", "up", "down", "z-index", "arrange"],
+     "Move a layer one position up or down among its siblings.",
      ["layer_id": uuid, "direction": ["enum": ["up", "down"]]])
-tool("delete_layer", "Delete a layer as an undoable edit. Groups and live mask sources are handled in the editor.",
+tool("delete_layer", category: "layer", keywords: ["remove", "trash"],
+     "Delete a layer as an undoable edit. Groups and live mask sources are handled in the editor.",
      ["layer_id": uuid])
-tool("add_adjustment", "Add a non-destructive adjustment or filter layer, using a kind from get_project.",
+tool("add_adjustment", category: "adjustment", keywords: ["filter", "color", "curves", "levels", "hsv", "hue", "saturation", "exposure", "blur", "sharpen", "vignette", "bloom", "glow", "grain", "noise", "bw", "invert", "balance", "tonal", "lens", "rgb"],
+     "Add a non-destructive adjustment or filter layer, using a kind from get_project.",
      ["kind": string])
-tool("set_adjustment", "Update fields on a native adjustment layer. Read the existing settings with get_project.",
+tool("set_adjustment", category: "adjustment", keywords: ["filter", "update", "configure", "tune", "parameters", "settings", "grade"],
+     "Update fields on a native adjustment layer. Read the existing settings with get_project.",
      ["layer_id": uuid, "settings": ["type": "object"]])
-tool("add_mask", "Add a layer mask using the current selection, or fill it to reveal or hide the whole layer.", [:],
+tool("add_mask", category: "layer", keywords: ["mask", "reveal", "hide", "alpha", "cutout"],
+     "Add a layer mask using the current selection, or fill it to reveal or hide the whole layer.", [:],
      ["reveal": boolean])
-tool("set_selection", "Select all, deselect, or select a rectangle using canvas pixel coordinates.",
+tool("set_selection", category: "selection", keywords: ["marquee", "select", "deselect", "rectangle", "all", "none", "region"],
+     "Select all, deselect, or select a rectangle using canvas pixel coordinates.",
      ["mode": ["enum": ["all", "none", "rectangle"]]], ["x": number, "y": number, "width": number, "height": number])
-tool("invert_pixels", "Invert the active layer's pixels within the current selection.")
-tool("brush_stroke", "Paint an undoable stroke using canvas pixel coordinates. The points are in drawing order. The brush is the soft airbrush (hardness firms it up), a pen that lays tapered ink, or a pencil with paper grain; hardness is for the airbrush only.", [
+tool("invert_pixels", category: "selection", keywords: ["negative", "pixels", "invert", "colors"],
+     "Invert the active layer's pixels within the current selection.")
+tool("brush_stroke", category: "paint", keywords: ["paint", "draw", "stroke", "airbrush", "pen", "pencil", "freehand", "line", "sketch"],
+     "Paint an undoable stroke using canvas pixel coordinates. The points are in drawing order. The brush is the soft airbrush (hardness firms it up), a pen that lays tapered ink, or a pencil with paper grain; hardness is for the airbrush only.", [
     "points": ["type": "array", "minItems": 1, "maxItems": 256,
                "items": ["type": "object", "properties": ["x": number, "y": number], "required": ["x", "y"],
                          "additionalProperties": false] as Schema],
@@ -118,12 +177,167 @@ tool("brush_stroke", "Paint an undoable stroke using canvas pixel coordinates. T
     "hardness": ["type": "number", "minimum": 0, "maximum": 1],
     "opacity": ["type": "number", "minimum": 0.01, "maximum": 1], "color": string,
 ], ["brush": ["enum": ["airbrush", "pen", "pencil"]]])
-tool("select_gif_frame", "Show a GIF frame by one-based position in the filmstrip.",
+tool("select_gif_frame", category: "gif", keywords: ["animation", "frame", "timeline", "filmstrip"],
+     "Show a GIF frame by one-based position in the filmstrip.",
      ["frame": ["type": "integer", "minimum": 1]])
-tool("set_gif_delay", "Set a uniform GIF frame delay in milliseconds, or pass null to restore original timing.",
+tool("set_gif_delay", category: "gif", keywords: ["animation", "timing", "speed", "fps", "duration", "milliseconds"],
+     "Set a uniform GIF frame delay in milliseconds, or pass null to restore original timing.",
      ["milliseconds": ["type": ["number", "null"], "minimum": 20, "maximum": 655350]])
-tool("undo", "Undo the last edit in the active project.")
-tool("redo", "Redo the last undone edit in the active project.")
+tool("undo", category: "history", keywords: ["revert", "rollback", "back"],
+     "Undo the last edit in the active project.")
+tool("redo", category: "history", keywords: ["reapply", "forward"],
+     "Redo the last undone edit in the active project.")
+
+// MARK: Meta-tools
+
+let searchToolsSchema: Schema = [
+    "type": "object",
+    "properties": [
+        "query": ["type": "string", "description": "Keywords to match tool names, categories, tags, or descriptions. Omit to list all."],
+        "category": ["type": "string", "enum": toolCategories, "description": "Optional category filter."],
+    ] as Schema,
+    "additionalProperties": false,
+]
+let getToolSchemaSchema: Schema = [
+    "type": "object",
+    "properties": [
+        "name": ["type": "string", "minLength": 1, "description": "Exact Compositor tool name."],
+    ] as Schema,
+    "required": ["name"],
+    "additionalProperties": false,
+]
+let invokeToolSchema: Schema = [
+    "type": "object",
+    "properties": [
+        "name": ["type": "string", "minLength": 1, "description": "Exact Compositor tool name."],
+        "args": ["type": ["object", "null"], "description": "Tool arguments matching its inputSchema (omit if none required)."],
+    ] as Schema,
+    "required": ["name"],
+    "additionalProperties": false,
+]
+
+let metaTools: [JSON] = [
+    [
+        "name": "search_compositor_tools",
+        "description": "Search Compositor tools by keyword or category. Omit query to list all available tools.",
+        "inputSchema": searchToolsSchema,
+        "annotations": ["readOnlyHint": true, "openWorldHint": false],
+    ],
+    [
+        "name": "get_tool_schema",
+        "description": "Get the full description and JSON input schema for a Compositor tool by name.",
+        "inputSchema": getToolSchemaSchema,
+        "annotations": ["readOnlyHint": true, "openWorldHint": false],
+    ],
+    [
+        "name": "invoke_compositor_tool",
+        "description": "Invoke a Compositor tool by name with JSON arguments matching its schema.",
+        "inputSchema": invokeToolSchema,
+        "annotations": ["readOnlyHint": false, "openWorldHint": false],
+    ],
+]
+
+func tokenize(_ text: String) -> [String] {
+    text.lowercased()
+        .components(separatedBy: CharacterSet.alphanumerics.inverted)
+        .filter { !$0.isEmpty }
+}
+
+func matchTools(query: String?, category: String?) -> [ToolEntry] {
+    var candidates = toolOrder.compactMap { tools[$0] }
+    if let category, !category.isEmpty {
+        candidates = candidates.filter { $0.category == category }
+    }
+    guard let query else { return candidates }
+    let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    guard !trimmed.isEmpty else { return candidates }
+    let tokens = tokenize(trimmed)
+    guard !tokens.isEmpty else { return candidates }
+
+    struct Scored {
+        let entry: ToolEntry
+        let order: Int
+        let matched: Int
+        let score: Int
+    }
+
+    var scored: [Scored] = []
+    for (index, entry) in candidates.enumerated() {
+        let nameLower = entry.name.lowercased()
+        let descLower = entry.description.lowercased()
+        var score = nameLower == trimmed ? 100 : (nameLower.contains(trimmed) ? 40 : 0)
+        var matched = 0
+        for token in tokens {
+            var tokenScore = 0
+            if nameLower == token { tokenScore = 40 }
+            else if nameLower.hasPrefix(token) { tokenScore = 25 }
+            else if nameLower.contains(token) { tokenScore = 18 }
+            else if entry.category == token { tokenScore = 15 }
+            else if entry.keywords.contains(token) { tokenScore = 14 }
+            else if entry.keywords.contains(where: { $0.contains(token) }) { tokenScore = 10 }
+            else if descLower.contains(token) { tokenScore = 6 }
+            if tokenScore > 0 {
+                matched += 1
+                score += tokenScore
+            }
+        }
+        if matched > 0 {
+            scored.append(Scored(entry: entry, order: index, matched: matched, score: score))
+        }
+    }
+    let allMatched = scored.filter { $0.matched == tokens.count }
+    let pool = allMatched.isEmpty ? scored : allMatched
+    return pool.sorted {
+        if $0.matched != $1.matched { return $0.matched > $1.matched }
+        if $0.score != $1.score { return $0.score > $1.score }
+        return $0.order < $1.order
+    }.map(\.entry)
+}
+
+func jsonResponse(_ value: JSON) -> JSON {
+    let text = (try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]))
+        .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+    return ["content": [["type": "text", "text": text]], "structuredContent": value]
+}
+
+func unknownToolProblem(_ name: String) -> Problem {
+    let suggestions = matchTools(query: name, category: nil).prefix(3).map(\.name)
+    if suggestions.isEmpty {
+        return Problem("Unknown Compositor tool \"\(name)\". Call search_compositor_tools to see available tools.")
+    }
+    return Problem("Unknown Compositor tool \"\(name)\". Did you mean: \(suggestions.joined(separator: ", "))? Call search_compositor_tools to browse.")
+}
+
+func searchCompositorTools(_ arguments: JSON) throws -> JSON {
+    try validate(arguments, searchToolsSchema, "arguments")
+    let matches = matchTools(query: arguments["query"] as? String, category: arguments["category"] as? String)
+    return jsonResponse([
+        "tools": matches.map(\.summary),
+        "total": matches.count,
+        "categories": toolCategories,
+    ])
+}
+
+func getToolSchema(_ arguments: JSON) throws -> JSON {
+    try validate(arguments, getToolSchemaSchema, "arguments")
+    let name = arguments["name"] as! String
+    guard let entry = tools[name] else { throw unknownToolProblem(name) }
+    return jsonResponse([
+        "name": entry.name,
+        "category": entry.category,
+        "description": entry.description,
+        "requires_project_id": entry.active,
+        "inputSchema": entry.inputSchema,
+        "annotations": ["readOnlyHint": entry.readOnly, "openWorldHint": false],
+    ])
+}
+
+func invokeCompositorTool(_ editor: Editor, _ arguments: JSON) throws -> JSON {
+    try validate(arguments, invokeToolSchema, "arguments")
+    let name = arguments["name"] as! String
+    let toolArgs = (arguments["args"] as? JSON) ?? [:]
+    return try editor.call(name, toolArgs)
+}
 
 // MARK: Arguments
 
@@ -181,6 +395,8 @@ struct Options {
     /// The Compositor.app to use: given, or the one this program sits in, or else whichever macOS knows by its ID.
     var app: URL?
     var timeout: TimeInterval = 90
+    /// Expose every underlying tool directly in tools/list instead of the three meta-tools.
+    var allTools = false
 
     init(_ arguments: [String]) {
         var arguments = arguments.dropFirst()[...]
@@ -188,6 +404,8 @@ struct Options {
             if flag == "--app", let path = arguments.popFirst() { app = URL(fileURLWithPath: path) }
             else if flag == "--timeout", let text = arguments.popFirst(), let seconds = Double(text), (5...300).contains(seconds) {
                 timeout = seconds
+            } else if flag == "--all-tools" {
+                allTools = true
             }
         }
         if app == nil {
@@ -217,10 +435,8 @@ struct Editor {
     }
 
     func call(_ action: String, _ given: JSON) throws -> JSON {
-        guard let definition = tools[action], let schema = definition["inputSchema"] as? Schema else {
-            throw Problem("Unknown Compositor tool.")
-        }
-        try validate(given, schema, "arguments")
+        guard let entry = tools[action] else { throw unknownToolProblem(action) }
+        try validate(given, entry.inputSchema, "arguments")
         var arguments = given
         var source: URL?, destination: URL?
         if action == "open_project" || action == "import_media", let path = arguments.removeValue(forKey: "path") as? String {
@@ -340,18 +556,40 @@ func handle(_ editor: Editor, _ message: Any) -> JSON? {
     case "initialize":
         clientName = (params["clientInfo"] as? JSON)?["name"] as? String ?? ""
         let asked = params["protocolVersion"] as? String
+        let instructions = editor.options.allTools
+            ? "Start with list_projects. Tools that edit require the active project ID. "
+              + "Use preview to inspect the canvas and undo to reverse edits."
+            : "Compositor exposes three meta-tools: search_compositor_tools, get_tool_schema, and invoke_compositor_tool. "
+              + "Start by calling invoke_compositor_tool with name \"list_projects\". "
+              + "Use get_tool_schema before calling unfamiliar tools. Editing tools require the active project_id. "
+              + "Use preview to inspect the canvas and undo to reverse edits."
         result = ["protocolVersion": asked.flatMap { protocols.contains($0) ? $0 : nil } ?? protocols[0],
-                  "capabilities": ["tools": JSON()], "serverInfo": ["name": "compositor", "version": "1.0.0"],
-                  "instructions": "Start with list_projects. Tools that edit require the active project ID. "
-                      + "Use preview to inspect the canvas and undo to reverse edits."]
+                  "capabilities": ["tools": JSON()], "serverInfo": ["name": "compositor", "version": "1.1.0"],
+                  "instructions": instructions]
     case "ping":
         result = [:]
     case "tools/list":
-        result = ["tools": toolOrder.compactMap { tools[$0] }]
+        result = ["tools": editor.options.allTools ? toolOrder.compactMap { tools[$0]?.definition } : metaTools]
     case "tools/call":
         do {
             guard let name = params["name"] as? String else { throw Problem("Missing tool name.") }
-            result = try editor.call(name, params["arguments"] as? JSON ?? [:])
+            let arguments = params["arguments"] as? JSON ?? [:]
+            switch name {
+            case "search_compositor_tools":
+                result = try searchCompositorTools(arguments)
+            case "get_tool_schema":
+                result = try getToolSchema(arguments)
+            case "invoke_compositor_tool":
+                result = try invokeCompositorTool(editor, arguments)
+            default:
+                if editor.options.allTools {
+                    result = try editor.call(name, arguments)
+                } else if tools[name] != nil {
+                    throw Problem("Call invoke_compositor_tool with name \"\(name)\" instead of calling \"\(name)\" directly.")
+                } else {
+                    throw Problem("Unknown tool \"\(name)\". Available MCP tools: search_compositor_tools, get_tool_schema, invoke_compositor_tool.")
+                }
+            }
         } catch {
             let message = (error as? Problem)?.message ?? error.localizedDescription
             result = ["isError": true, "content": [["type": "text", "text": message]]]

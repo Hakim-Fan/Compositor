@@ -23,7 +23,7 @@ brew install --cask robbietilton-compositor
 
 ## Automation
 
-AI apps that speak MCP, such as ChatGPT, Claude and Claude Code, can work in Compositor: turn on **Allow MCP control** in Settings and connect your app from there. See [docs/mcp.md](docs/mcp.md).
+AI apps that speak MCP, such as ChatGPT, Claude and Claude Code, can work in Compositor: turn on **Allow MCP control** in Settings and connect your app from there. The MCP server exposes three lightweight meta-tools (`search_compositor_tools`, `get_tool_schema`, `invoke_compositor_tool`) to keep token overhead low, paired with an installable Agent Skill and Python helper scripts in [skills/compositor](skills/compositor/SKILL.md). See [docs/mcp.md](docs/mcp.md).
 
 ## Features
 

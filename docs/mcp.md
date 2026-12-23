@@ -23,12 +23,38 @@ The AI app starts `compositor-mcp` and talks to it over stdin and stdout. For ea
 
 There's no network connection, listening port or background service, and nothing runs in Compositor between requests. Projects hold no MCP data. The setting applies to every AI app under your macOS account, so connect only AI apps you trust with your projects.
 
+## Lightweight tool discovery (3 meta-tools)
+
+Instead of loading all 30 tool schemas into every AI conversation up front, `compositor-mcp` exposes three lightweight meta-tools by default (~90% smaller tool payload):
+
+- `search_compositor_tools(query?, category?)` — search available Compositor tools by keyword or category (or omit `query` to list all 30). Runs locally inside `compositor-mcp` without waking Compositor.
+- `get_tool_schema(name)` — fetch the full description and JSON input schema for a specific tool. Also runs locally without waking Compositor.
+- `invoke_compositor_tool(name, args?)` — validate `args` against that tool's schema and execute it in Compositor.
+
+Pass `--all-tools` to `compositor-mcp` if a client requires all 30 underlying tools to be listed directly in `tools/list`.
+
+## Agent Skill (`skills/compositor`)
+
+For stronger, faster workflows with coding agents (Claude Code, Codex, Antigravity, Cursor, and any Agent Skills-compatible client), install the bundled skill from `skills/compositor/`:
+
+```sh
+# Example: symlink into your global skills directory
+ln -s "$(pwd)/skills/compositor" ~/.agents/skills/compositor
+# Or for Claude Code:
+ln -s "$(pwd)/skills/compositor" ~/.claude/skills/compositor
+```
+
+The skill teaches the agent when to use MCP meta-tools versus direct `.comp` editing, enforces visual verification loops (`preview`), and includes two zero-dependency Python helper scripts:
+
+- `skills/compositor/scripts/compositor_mcp_ctl.py` — batch-execute multi-step MCP pipelines in a single stdio session (with `$0.id` / `$prev` reference chaining) and save `preview` PNGs directly to disk.
+- `skills/compositor/scripts/comp_tool.py` — inspect and strictly validate `.comp` packages (v1–v25), generate procedural 8-bit PNG gradients and grayscale masks, and atomically apply Layer Effects (`shadow`, `stroke`, `outerGlow`, `innerGlow`, `innerShadow`, `colorOverlay`, `fill`), clipping masks (`maskSourceID`), and alignment guides.
+
 ## Typical workflow
 
-1. Call `list_projects`. Pick the tab to work in and call `select_project` if it isn't active. Use `new_project` for a blank canvas or `open_project` for a saved project.
-2. Call `get_project` for the canvas size, layer IDs, layer order and current settings. Most tools take the active project's ID. If someone switches tabs midway, later calls are refused until `select_project`.
-3. Import media, add text or shapes, paint, transform layers, change their appearance, or work with masks and selections. `list_commands` and `run_command` reach the editor's Image, Layer, Select, Filter and View menus and its tools. A command that opens a panel or dialog brings Compositor forward for you to finish it.
-4. Call `preview` to see the canvas. Use `undo` and `redo`, `export_png` for a flattened image, or `save_project_copy` for a layered copy. `save_project` saves a project that already has a file. To keep working in a new file, save a copy and open it.
+1. Call `invoke_compositor_tool` with `name: "list_projects"`. Pick the tab to work in and invoke `select_project` if it isn't active. Use `new_project` for a blank canvas or `open_project` for a saved project.
+2. Invoke `get_project` for the canvas size, layer IDs, layer order and current settings. Most tools take the active project's ID. If someone switches tabs midway, later calls are refused until `select_project`.
+3. Use `search_compositor_tools` and `get_tool_schema` to discover and inspect tools on demand, then invoke them via `invoke_compositor_tool` to import media, add text or shapes, paint, transform layers, change their appearance, or work with masks and selections. `list_commands` and `run_command` reach the editor's Image, Layer, Select, Filter and View menus and its tools. A command that opens a panel or dialog brings Compositor forward for you to finish it.
+4. Invoke `preview` to see the canvas. Use `undo` and `redo`, `export_png` for a flattened image, or `save_project_copy` for a layered copy. `save_project` saves a project that already has a file. To keep working in a new file, save a copy and open it.
 
 GIFs and videos import as animated layers. GIF frames and timing have their own tools. Movies stay linked to their original files. Use the timeline in the app to play and scrub them.
 
