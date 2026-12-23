@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		5A9C0D1E2F3A4B5C6D7E8F01 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 5A9C0D1E2F3A4B5C6D7E8F03 /* Sparkle */; };
 		C0DE5A1E000000000000000C /* compositor-mcp in Embed MCP Helper */ = {isa = PBXBuildFile; fileRef = C0DE5A1E0000000000000001 /* compositor-mcp */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
+		C0DE5A1E0000000000000012 /* compositor in Embed Agent Skill */ = {isa = PBXBuildFile; fileRef = C0DE5A1E0000000000000011 /* compositor */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -47,6 +48,17 @@
 			name = "Embed MCP Helper";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		C0DE5A1E0000000000000013 /* Embed Agent Skill */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = skills;
+			dstSubfolderSpec = 7;
+			files = (
+				C0DE5A1E0000000000000012 /* compositor in Embed Agent Skill */,
+			);
+			name = "Embed Agent Skill";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
@@ -54,6 +66,7 @@
 		8F311FA6304F03BC0017D14F /* CompositorTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = CompositorTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		8F311FB0304F03BC0017D14F /* CompositorUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = CompositorUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		C0DE5A1E0000000000000001 /* compositor-mcp */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = "compositor-mcp"; sourceTree = BUILT_PRODUCTS_DIR; };
+		C0DE5A1E0000000000000011 /* compositor */ = {isa = PBXFileReference; lastKnownFileType = folder; path = skills/compositor; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -218,6 +231,7 @@
 				8F311F96304F03BB0017D14F /* Frameworks */,
 				8F311F97304F03BB0017D14F /* Resources */,
 				C0DE5A1E000000000000000B /* Embed MCP Helper */,
+				C0DE5A1E0000000000000013 /* Embed Agent Skill */,
 			);
 			buildRules = (
 			);

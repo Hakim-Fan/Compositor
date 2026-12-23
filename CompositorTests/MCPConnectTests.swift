@@ -70,6 +70,8 @@ struct MCPConnectTests {
         #expect(script.contains(MCPConnect.helper) && script.contains("exec \"$app\""))
         let mode = try FileManager.default.attributesOfItem(atPath: unpacked.appendingPathComponent("server/compositor-mcp").path)[.posixPermissions] as? Int
         #expect((mode ?? 0) & 0o111 != 0, "executable")
+        #expect(FileManager.default.fileExists(atPath: unpacked.appendingPathComponent("skill/SKILL.md").path),
+                "bundled skill included in Claude extension")
     }
 
     /// The extension starts a Compositor's companion that's there: the running one's or the one in Applications when
@@ -94,8 +96,8 @@ struct MCPConnectTests {
         #expect(found.hasSuffix("/Contents/MacOS/compositor-mcp") && FileManager.default.isExecutableFile(atPath: found), "\(found)")
     }
 
-    /// The sandbox lets Compositor into ChatGPT's settings folder and Claude's extensions (a Mac without them just has
-    /// no such folder).
+    /// The sandbox lets Compositor into ChatGPT's settings folder, Claude's extensions, and the agent skill folders
+    /// (a Mac without them just has no such folder).
     @Test func theSandboxReachesChatGPTAndClaudesSettings() {
         func refused(_ url: URL) -> Bool {
             do { _ = try FileManager.default.contentsOfDirectory(atPath: url.path); return false } catch {
@@ -104,6 +106,43 @@ struct MCPConnectTests {
         }
         #expect(!refused(MCPConnect.chatGPTFolder), "ChatGPT's settings folder")
         #expect(!refused(MCPConnect.claudeFolder.appendingPathComponent("Claude Extensions")), "Claude's extensions")
+        #expect(!refused(MCPConnect.claudeSkillFolder.deletingLastPathComponent()), "Claude's skills folder")
+        #expect(!refused(MCPConnect.agentsSkillFolder.deletingLastPathComponent()), "Universal agents skills folder")
+    }
+
+    @Test func bundledSkillInstallsAndRemovesCleanly() throws {
+        let skill = try #require(MCPConnect.bundledSkill, "Compositor.app bundles skills/compositor")
+        #expect(MCPConnect.skillInstalled(at: skill))
+
+        let work = FileManager.default.temporaryDirectory.appendingPathComponent("skill-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: work) }
+        let dest = work.appendingPathComponent("skills/compositor", isDirectory: true)
+        try MCPConnect.installSkill(from: skill, to: dest)
+        #expect(MCPConnect.skillInstalled(at: dest))
+        #expect(FileManager.default.fileExists(atPath: dest.appendingPathComponent("references/mcp-tools.md").path))
+        let ctl = dest.appendingPathComponent("scripts/compositor_mcp_ctl.py").path
+        let mode = try FileManager.default.attributesOfItem(atPath: ctl)[.posixPermissions] as? Int
+        #expect((mode ?? 0) & 0o111 != 0, "helper script stays executable")
+
+        // Installing over an existing copy succeeds cleanly, and removing leaves no folder behind.
+        try MCPConnect.installSkill(from: skill, to: dest)
+        #expect(MCPConnect.skillInstalled(at: dest))
+        try MCPConnect.removeSkill(at: dest)
+        #expect(!MCPConnect.skillInstalled(at: dest))
+    }
+
+    @Test func setupCommandsIncludeSkillAndValidMCPConfig() throws {
+        let skill = try #require(MCPConnect.bundledSkill)
+        let setup = MCPConnect.claudeCodeSetupCommand(helper: "/Applications/Compositor.app/Contents/MacOS/compositor-mcp", skill: skill)
+        #expect(setup.contains("claude mcp add --scope user compositor"))
+        #expect(setup.contains("~/.claude/skills/compositor"))
+        #expect(setup.contains(skill.path))
+
+        let json = MCPConnect.genericMCPConfig(helper: "/Applications/Compositor.app/Contents/MacOS/compositor-mcp")
+        let parsed = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        let servers = try #require(parsed["mcpServers"] as? [String: Any])
+        let compositor = try #require(servers["compositor"] as? [String: Any])
+        #expect(compositor["command"] as? String == "/Applications/Compositor.app/Contents/MacOS/compositor-mcp")
     }
 
     /// Disconnecting Claude turns its requests away by the name it gives itself: the Claude app's, not Claude Code's

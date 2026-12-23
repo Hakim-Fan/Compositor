@@ -2,10 +2,12 @@ import AppKit
 
 /// Settings' Connect buttons for AI apps (see docs/mcp.md). Compositor is sandboxed; its entitlements open exactly
 /// what these need and no more:
-/// - ChatGPT: Compositor adds itself to ChatGPT's settings (~/.codex/config.toml, read and write) and takes itself out.
-/// - Claude: Compositor makes a Claude extension and opens it in Claude, which asks to install it; Claude's extensions
-///   folder and settings file (read only) say whether it's there.
-/// Claude Code is set up with a line pasted into Terminal (Settings' Copy Setup), which the sandbox can't run.
+/// - ChatGPT: Compositor adds itself to ChatGPT's settings (~/.codex/config.toml) and installs its skill into
+///   ~/.codex/skills/compositor (and takes both out on Disconnect).
+/// - Claude: Compositor makes a Claude extension (bundling the skill too) and opens it in Claude, installs the skill
+///   into ~/.claude/skills/compositor, and reads Claude's extensions folder and settings file to check status.
+/// - Other Agents: installs the bundled skill into ~/.agents/skills/compositor and copies a generic MCP config.
+/// Claude Code is set up with a line pasted into Terminal (Settings' Copy Setup), which adds MCP and copies the skill.
 @MainActor @Observable
 final class MCPConnect {
     static let shared = MCPConnect()
@@ -33,11 +35,20 @@ final class MCPConnect {
     private static let claudeDisconnectedKey = "mcpClaudeDisconnected"
     /// Waiting for the person to click Install in Claude.
     private(set) var claudeWaiting = false
+    /// Whether the bundled skill is installed in the universal ~/.agents/skills/compositor folder.
+    private(set) var agentsSkillInstalled = false
     var problem: String?
     private var watch: Timer?
 
     /// The companion inside this app that AI apps start.
-    static var helper: String { Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/compositor-mcp").path }
+    nonisolated static var helper: String { Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/compositor-mcp").path }
+
+    /// The bundled Agent Skill inside this app (`Contents/Resources/skills/compositor`).
+    nonisolated static var bundledSkill: URL? {
+        guard let url = Bundle.main.resourceURL?.appendingPathComponent("skills/compositor", isDirectory: true),
+              FileManager.default.fileExists(atPath: url.appendingPathComponent("SKILL.md").path) else { return nil }
+        return url
+    }
 
     /// The person's own home folder: in the sandbox, NSHomeDirectory is the app's container.
     static var home: URL {
@@ -50,13 +61,100 @@ final class MCPConnect {
     }
 
     static var chatGPTFolder: URL { home.appendingPathComponent(".codex", isDirectory: true) }
+    static var chatGPTSkillFolder: URL { chatGPTFolder.appendingPathComponent("skills/compositor", isDirectory: true) }
     static var claudeFolder: URL { home.appendingPathComponent("Library/Application Support/Claude", isDirectory: true) }
+    static var claudeSkillFolder: URL { home.appendingPathComponent(".claude/skills/compositor", isDirectory: true) }
+    static var agentsSkillFolder: URL { home.appendingPathComponent(".agents/skills/compositor", isDirectory: true) }
 
     func refresh() {
         let text = (try? String(contentsOf: Self.chatGPTFolder.appendingPathComponent("config.toml"), encoding: .utf8)) ?? ""
         chatGPTConnected = Self.containsCompositor(text)
         claudeInstalled = Self.claudeHasCompositor(in: Self.claudeFolder)
+        agentsSkillInstalled = Self.skillInstalled(at: Self.agentsSkillFolder)
         if claudeInstalled { claudeWaiting = false }
+    }
+
+    // MARK: Skill
+
+    static func skillInstalled(at destination: URL) -> Bool {
+        FileManager.default.fileExists(atPath: destination.appendingPathComponent("SKILL.md").path)
+    }
+
+    /// Installs the bundled skill folder into `destination` atomically, preserving executable bits on scripts.
+    static func installSkill(from source: URL, to destination: URL) throws {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: source.appendingPathComponent("SKILL.md").path) else {
+            throw CocoaError(.fileReadNoSuchFile)
+        }
+        let parent = destination.deletingLastPathComponent()
+        try fm.createDirectory(at: parent, withIntermediateDirectories: true)
+        let staged = parent.appendingPathComponent(".compositor-skill-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: staged) }
+        try fm.copyItem(at: source, to: staged)
+        let scriptsDir = staged.appendingPathComponent("scripts", isDirectory: true)
+        for item in (try? fm.contentsOfDirectory(at: scriptsDir, includingPropertiesForKeys: nil)) ?? [] {
+            if item.pathExtension == "py" || item.pathExtension == "sh" {
+                try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: item.path)
+            }
+        }
+        if fm.fileExists(atPath: destination.path) || (try? fm.destinationOfSymbolicLink(atPath: destination.path)) != nil {
+            try fm.removeItem(at: destination)
+        }
+        try fm.moveItem(at: staged, to: destination)
+    }
+
+    static func removeSkill(at destination: URL) throws {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: destination.path) || (try? fm.destinationOfSymbolicLink(atPath: destination.path)) != nil {
+            try fm.removeItem(at: destination)
+        }
+    }
+
+    /// One-liner pasted into Terminal for Claude Code: adds the MCP server and installs the bundled skill.
+    static func claudeCodeSetupCommand(helper: String = MCPConnect.helper, skill: URL? = MCPConnect.bundledSkill) -> String {
+        let quotedHelper = "'" + helper.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        let mcp = "claude mcp add --scope user compositor -- \(quotedHelper)"
+        guard let skill else { return mcp }
+        let quotedSkill = "'" + skill.path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        return "\(mcp) && mkdir -p ~/.claude/skills && rm -rf ~/.claude/skills/compositor && cp -R \(quotedSkill) ~/.claude/skills/compositor"
+    }
+
+    /// Standard `mcpServers` JSON snippet for Cursor, Antigravity, Windsurf, and other MCP clients.
+    static func genericMCPConfig(helper: String = MCPConnect.helper) -> String {
+        let config: [String: Any] = [
+            "mcpServers": [
+                "compositor": [
+                    "command": helper,
+                ],
+            ],
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: config, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]),
+              let text = String(data: data, encoding: .utf8) else { return helper }
+        return text
+    }
+
+    func installAgentsSkill() {
+        problem = nil
+        guard let skill = Self.bundledSkill else {
+            problem = "Bundled Compositor skill wasn't found in this app."
+            return
+        }
+        do {
+            try Self.installSkill(from: skill, to: Self.agentsSkillFolder)
+        } catch {
+            problem = "Couldn't install the skill to ~/.agents/skills. Create ~/.agents/skills first or copy it manually."
+        }
+        refresh()
+    }
+
+    func removeAgentsSkill() {
+        problem = nil
+        do {
+            try Self.removeSkill(at: Self.agentsSkillFolder)
+        } catch {
+            problem = "Couldn't remove the skill from ~/.agents/skills."
+        }
+        refresh()
     }
 
     // MARK: ChatGPT
@@ -69,6 +167,10 @@ final class MCPConnect {
         }
         do {
             try Self.addCompositor(in: Self.chatGPTFolder)
+            if let skill = Self.bundledSkill {
+                try Self.installSkill(from: skill, to: Self.chatGPTSkillFolder)
+                try? Self.installSkill(from: skill, to: Self.agentsSkillFolder)
+            }
             chatGPTConnectedAt = Date()
         } catch { problem = "Couldn't add Compositor to ChatGPT's settings." }
         refresh()
@@ -77,7 +179,10 @@ final class MCPConnect {
     func disconnectChatGPT() {
         problem = nil
         chatGPTConnectedAt = nil
-        do { try Self.removeCompositor(in: Self.chatGPTFolder) } catch { problem = "Couldn't take Compositor out of ChatGPT's settings." }
+        do {
+            try Self.removeCompositor(in: Self.chatGPTFolder)
+            try? Self.removeSkill(at: Self.chatGPTSkillFolder)
+        } catch { problem = "Couldn't take Compositor out of ChatGPT's settings." }
         refresh()
     }
 
@@ -130,6 +235,10 @@ final class MCPConnect {
     func connectClaude() {
         problem = nil
         setClaudeDisconnected(false)
+        if let skill = Self.bundledSkill {
+            try? Self.installSkill(from: skill, to: Self.claudeSkillFolder)
+            try? Self.installSkill(from: skill, to: Self.agentsSkillFolder)
+        }
         // Still installed in Claude: letting it back in is all Connect has to do.
         refresh()
         if claudeInstalled { return }
@@ -149,6 +258,7 @@ final class MCPConnect {
     func disconnectClaude() {
         problem = nil
         setClaudeDisconnected(true)
+        try? Self.removeSkill(at: Self.claudeSkillFolder)
     }
 
     private func setClaudeDisconnected(_ value: Bool) {
@@ -203,6 +313,9 @@ final class MCPConnect {
         let script = stage.appendingPathComponent("server/compositor-mcp")
         try launcher(helper).write(to: script, atomically: true, encoding: .utf8)
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        if let skill = bundledSkill {
+            try? installSkill(from: skill, to: stage.appendingPathComponent("skill", isDirectory: true))
+        }
         var manifest: [String: Any] = [
             "manifest_version": "0.3",
             "name": "compositor",

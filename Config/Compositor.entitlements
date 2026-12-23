@@ -10,11 +10,13 @@
     <true/>
     <key>com.apple.security.network.client</key>
     <true/>
-    <!-- Settings' Connect for ChatGPT adds Compositor to ChatGPT's settings (~/.codex/config.toml) and takes it out again:
-         that folder only. -->
+    <!-- Settings' Connect writes Compositor's MCP config (~/.codex/config.toml) and installs the bundled agent skill
+         into ChatGPT/Codex (~/.codex/skills), Claude (~/.claude/skills), and universal agent skills (~/.agents/skills). -->
     <key>com.apple.security.temporary-exception.files.home-relative-path.read-write</key>
     <array>
         <string>/.codex/</string>
+        <string>/.claude/skills/</string>
+        <string>/.agents/skills/</string>
     </array>
     <!-- Settings shows whether Claude has Compositor's extension, or Compositor in its settings file: read only. -->
     <key>com.apple.security.temporary-exception.files.home-relative-path.read-only</key>

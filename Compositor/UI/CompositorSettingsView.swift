@@ -277,10 +277,10 @@ private struct UpdateSettings: View {
     }
 }
 
-/// The AI apps an MCP connection is set up in. ChatGPT and Claude connect from here (see MCPConnect); Claude Code takes
-/// a line pasted into Terminal, which the sandboxed app can't run itself.
+/// The AI apps an MCP connection and bundled skill are set up in. ChatGPT and Claude connect from here (see MCPConnect);
+/// Claude Code takes a line pasted into Terminal; Other Agents installs the universal skill and copies an MCP snippet.
 private enum MCPClient: String, CaseIterable {
-    case chatGPT = "ChatGPT", claude = "Claude", claudeCode = "Claude Code"
+    case chatGPT = "ChatGPT", claude = "Claude", claudeCode = "Claude Code", otherAgents = "Other Agents"
 }
 
 private struct MCPClientRow: View {
@@ -290,30 +290,43 @@ private struct MCPClientRow: View {
     @State private var connect = MCPConnect.shared
     @State private var copied = false
 
-    private var claudeCodeSetup: String {
-        "claude mcp add --scope user compositor -- '\(MCPConnect.helper.replacingOccurrences(of: "'", with: "'\\''"))'"
+    private var claudeCodeSetup: String { MCPConnect.claudeCodeSetupCommand() }
+    private var genericMCPConfig: String { MCPConnect.genericMCPConfig() }
+
+    private var isConnected: Bool {
+        switch client {
+        case .chatGPT: return connect.chatGPTConnected
+        case .claude: return connect.claudeConnected
+        case .claudeCode: return false
+        case .otherAgents: return connect.agentsSkillInstalled
+        }
     }
 
     private var note: String {
         if !allowed {
             switch client {
-            case .chatGPT: return "Adds Compositor to ChatGPT."
-            case .claude: return "Adds Compositor to Claude as an extension."
-            case .claudeCode: return "Paste into Terminal."
+            case .chatGPT: return "Adds Compositor MCP and skill to ChatGPT."
+            case .claude: return "Adds Compositor MCP extension and skill to Claude."
+            case .claudeCode: return "Paste into Terminal to add MCP and skill."
+            case .otherAgents: return "Installs the skill (~/.agents/skills) and copies MCP config."
             }
         }
         switch client {
         case .chatGPT:
             if MCPConnect.installed(MCPConnect.chatGPTBundleIDs) == nil { return "ChatGPT isn't on this Mac." }
-            if !connect.chatGPTConnected { return "Adds Compositor to ChatGPT." }
-            return connect.chatGPTNeedsRestart ? "Connected. Restart ChatGPT to start using it." : "Connected. Ask ChatGPT in a new chat."
+            if !connect.chatGPTConnected { return "Adds Compositor MCP and skill to ChatGPT." }
+            return connect.chatGPTNeedsRestart ? "Connected with skill. Restart ChatGPT to start using it." : "Connected with skill. Ask ChatGPT in a new chat."
         case .claude:
             if MCPConnect.installed([MCPConnect.claudeBundleID]) == nil { return "Claude isn't on this Mac." }
-            if connect.claudeConnected { return "Connected. Ask Claude in a new chat." }
+            if connect.claudeConnected { return "Connected with skill. Ask Claude in a new chat." }
             if connect.claudeInstalled { return "Disconnected. To remove it from Claude too, use Claude's Settings › Plugins." }
-            return connect.claudeWaiting ? "Click Install in Claude to finish." : "Adds Compositor to Claude as an extension."
+            return connect.claudeWaiting ? "Click Install in Claude to finish." : "Adds Compositor MCP extension and skill to Claude."
         case .claudeCode:
-            return "Paste into Terminal."
+            return "Paste into Terminal to add MCP and skill."
+        case .otherAgents:
+            return connect.agentsSkillInstalled
+                ? "Skill installed in ~/.agents/skills. Copy MCP config for Cursor, Antigravity, or other apps."
+                : "Installs the skill to ~/.agents/skills and copies MCP config for other apps."
         }
     }
 
@@ -322,7 +335,7 @@ private struct MCPClientRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
                     Text(client.rawValue).font(SettingsText.name)
-                    if allowed, client == .chatGPT ? connect.chatGPTConnected : client == .claude && connect.claudeConnected {
+                    if allowed, isConnected {
                         Circle().fill(.green).frame(width: 6, height: 6).accessibilityLabel("Connected")
                     }
                 }
@@ -353,6 +366,21 @@ private struct MCPClientRow: View {
                     Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
                 }
                 .help(claudeCodeSetup)
+            case .otherAgents:
+                HStack(spacing: 6) {
+                    Button(copied ? "Copied" : "Copy MCP") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(genericMCPConfig, forType: .string)
+                        copied = true
+                        Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
+                    }
+                    .help(genericMCPConfig)
+                    if connect.agentsSkillInstalled {
+                        Button("Remove Skill") { connect.removeAgentsSkill() }
+                    } else {
+                        Button("Install Skill") { connect.installAgentsSkill() }
+                    }
+                }
             }
             }
             .controlSize(.small)

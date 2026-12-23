@@ -6,16 +6,17 @@ AI apps that speak the Model Context Protocol (MCP), such as ChatGPT, Claude and
 
 1. In **Compositor → Settings → General**, turn on **Allow MCP control**.
 2. Under **Add Compositor to your AI app**:
-   - **ChatGPT**: click **Connect**, then quit and reopen ChatGPT. Compositor keeps a copy of ChatGPT's settings as they were, and **Disconnect** takes Compositor back out.
-   - **Claude**: click **Connect**, then **Install** in Claude. To remove it, use Claude's Settings › Plugins.
-   - **Claude Code**: click **Copy Setup** and paste it into Terminal.
+   - **ChatGPT**: click **Connect**, then quit and reopen ChatGPT. Compositor adds MCP to `~/.codex/config.toml` (keeping a backup), installs the bundled skill to `~/.codex/skills/compositor` (and `~/.agents/skills/compositor` when present), and **Disconnect** removes them.
+   - **Claude**: click **Connect**, then **Install** in Claude. Compositor bundles the skill in the Claude extension and installs it to `~/.claude/skills/compositor` (and `~/.agents/skills/compositor` when present). To remove the extension from Claude, use Claude's Settings › Plugins.
+   - **Claude Code**: click **Copy Setup** and paste it into Terminal to add the MCP server and copy the bundled skill into `~/.claude/skills/compositor`.
+   - **Other Agents** (Cursor, Antigravity, OpenCode, etc.): click **Install Skill** to install the bundled skill into `~/.agents/skills/compositor`, and **Copy MCP** to copy the `mcpServers` JSON snippet.
 3. Ask your AI app to do something in Compositor.
 
-Each connection starts `compositor-mcp`, a small program inside Compositor.app, so nothing else needs installing. If Compositor moves (into Applications, say), connect again. Claude's extension finds Compositor wherever it is.
+Each connection starts `compositor-mcp`, a small program inside Compositor.app, and installs the bundled Agent Skill from `Compositor.app/Contents/Resources/skills/compositor`, so nothing else needs downloading. If Compositor moves (into Applications, say), connect again. Claude's extension finds Compositor wherever it is.
 
 If Allow MCP control is off, Compositor asks the first time an AI app tries to use it, and remembers your answer. Turning it off blocks new requests, including from AI apps that are still running.
 
-Compositor runs in macOS's app sandbox, which keeps it out of other apps' files. It makes two narrow exceptions, for these buttons: it can change ChatGPT's settings folder (`~/.codex`) and read Claude's extensions folder and settings file, nothing else. Claude Code needs a command run in Terminal, which the sandbox doesn't allow, so it takes a pasted line.
+Compositor runs in macOS's app sandbox, which keeps it out of other apps' files. It makes narrow exceptions for these buttons: it can write ChatGPT's settings/skills folder (`~/.codex`), install the skill into `~/.claude/skills` and `~/.agents/skills`, and read Claude's extensions folder and settings file, nothing else. Claude Code needs a command run in Terminal, which the sandbox doesn't allow, so it takes a pasted line.
 
 ## How it works
 
